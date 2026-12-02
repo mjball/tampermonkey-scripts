@@ -6,7 +6,7 @@ My userscripts for [Tampermonkey](https://www.tampermonkey.net/).
 
 | Script | What it does |
 | --- | --- |
-| [Email Field Unlocker](scripts/email-field-unlocker.user.js) | Turns email fields into plain text fields so macOS text replacements (like `m@g` → my email address) expand in Chrome, which skips them in `type="email"` fields. Also trims the space the replacement leaves behind. Runs at `document-start` in the page's own context so it works on React 19 sites, which re-apply `type="email"` on every re-render. |
+| [Email Field Unlocker](scripts/email-field-unlocker.user.js) | Turns email fields into plain text fields so macOS text replacements (like `m@g` → my email address) expand in Chrome, which skips them in `type="email"` fields. Also trims the space the replacement leaves behind. Works on any site: plain HTML pages as well as framework apps, including React 19, which re-applies `type="email"` on every re-render. |
 
 ## Archive
 
