@@ -1,0 +1,24 @@
+# Tampermonkey scripts
+
+My userscripts for [Tampermonkey](https://www.tampermonkey.net/).
+
+## Scripts
+
+| Script | What it does |
+| --- | --- |
+| [Email Field Unlocker](scripts/email-field-unlocker.user.js) | Turns email fields into plain text fields so macOS text replacements (like `m@g` → my email address) expand in Chrome, which skips them in `type="email"` fields. Also trims the space the replacement leaves behind. Runs at `document-start` in the page's own context so it works on React 19 sites, which re-apply `type="email"` on every re-render. |
+
+## Archive
+
+Scripts I don't use anymore, kept for reference.
+
+| Script | What it did |
+| --- | --- |
+| [Google Photos → Bluesky Bird](archive/google-photos-bluesky-bird.user.js) | A draggable 🦋 tab on Google Photos and SmugMug that posts the current photo to Bluesky with the text "Bird" linking to the photo's share URL. Came over from Arc. v2.10.0. |
+
+## Installing a script
+
+1. In Chrome, go to `chrome://extensions`, click **Details** on Tampermonkey and turn on **Allow User Scripts**.
+2. Click the Tampermonkey icon → **Create a new script**, replace the template with the file's contents and save (⌘S).
+
+This repo is private, so Tampermonkey can't install or update scripts straight from GitHub links.
