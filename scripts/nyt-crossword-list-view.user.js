@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.3
+// @version      0.4
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -299,7 +299,7 @@
       background: #e63333;
       transform: rotate(-45deg);
     }
-    #xwdlv-toggle {
+    #xwdlv-toggle.xwdlv-floating {
       position: fixed;
       right: 16px;
       bottom: 16px;
@@ -313,7 +313,8 @@
       cursor: pointer;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
     }
-    .${ON_CLASS} #xwdlv-toggle { background: #000; color: #fff; }
+    .${ON_CLASS} #xwdlv-toggle.xwdlv-floating { background: #000; color: #fff; }
+    #xwdlv-toggle-item { display: flex; align-items: center; }
   `;
 
   function addStyles() {
@@ -322,19 +323,60 @@
     document.head.appendChild(style);
   }
 
+  // The toggle goes in NYT's toolbar next to Rebus / Clear / Reveal / Check,
+  // copying the classes of NYT's own buttons so it looks like one of them. If
+  // the toolbar can't be found it floats in the bottom right corner instead.
+  let toggleItem = null;
+
   function ensureToggle() {
-    if (toggle && toggle.isConnected) return;
-    toggle = document.createElement('button');
-    toggle.id = 'xwdlv-toggle';
-    toggle.type = 'button';
-    toggle.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the board
-    toggle.addEventListener('click', () => setEnabled(!enabled));
-    document.body.appendChild(toggle);
-    updateToggle();
+    if (!toggle) {
+      toggle = document.createElement('button');
+      toggle.id = 'xwdlv-toggle';
+      toggle.type = 'button';
+      toggle.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the board
+      toggle.addEventListener('click', () => setEnabled(!enabled));
+      updateToggle();
+    }
+    placeToggle();
+  }
+
+  const stateClass = /--(open|active|selected|disabled|expanded)\b/;
+  const cleanClasses = (el) => [...el.classList].filter((c) => !stateClass.test(c)).join(' ');
+
+  function placeToggle() {
+    const tools = document.querySelector('.xwd__toolbar--tools');
+    const ref = tools && [...tools.querySelectorAll('button')].find((b) => /^(rebus|clear|reveal|check)$/i.test(b.textContent.trim()));
+    if (!ref) {
+      if (!toggle.isConnected) {
+        toggle.className = 'xwdlv-floating';
+        document.body.appendChild(toggle);
+      }
+      return;
+    }
+    if (toggle.isConnected && tools.contains(toggle)) return;
+
+    // The toolbar entry that holds the reference button (e.g. its <li>).
+    let item = ref;
+    while (item.parentElement && item.parentElement !== tools) item = item.parentElement;
+    toggle.className = cleanClasses(ref);
+    if (item === ref) {
+      tools.insertBefore(toggle, item);
+    } else {
+      if (!toggleItem) {
+        toggleItem = document.createElement(item.tagName);
+        toggleItem.id = 'xwdlv-toggle-item';
+      }
+      toggleItem.className = cleanClasses(item);
+      toggleItem.appendChild(toggle);
+      tools.insertBefore(toggleItem, item);
+    }
   }
 
   function updateToggle() {
-    if (toggle) toggle.textContent = enabled ? 'Grid view' : 'List view';
+    if (!toggle) return;
+    toggle.textContent = enabled ? 'Grid' : 'List';
+    toggle.title = enabled ? 'Back to the grid' : 'Show the clues as a list';
+    toggle.setAttribute('aria-pressed', String(enabled));
   }
 
   function setEnabled(on) {
@@ -547,7 +589,7 @@
   console.info(LOG, `v${version} loaded on ${location.pathname}`);
   setTimeout(() => {
     if (toggle && toggle.isConnected) {
-      console.info(LOG, 'button added');
+      console.info(LOG, toggle.classList.contains('xwdlv-floating') ? 'button added (floating, toolbar not found)' : 'button added to toolbar');
       return;
     }
     const count = (sel) => document.querySelectorAll(sel).length;
