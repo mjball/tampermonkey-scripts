@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.4
+// @version      0.5
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -215,9 +215,7 @@
       width: 100%;
       max-width: 900px;
       margin: 0 auto;
-      max-height: calc(100vh - var(--xwdlv-top, 60px));
-      overflow-y: auto;
-      padding: 0 12px 40vh;
+      padding: 0 12px 30vh;
       font-family: nyt-franklin, helvetica, arial, sans-serif;
       -webkit-user-select: none;
       user-select: none;
@@ -225,7 +223,7 @@
     .${ON_CLASS} #xwdlv-panel { display: block; }
     #xwdlv-panel h3 {
       position: sticky;
-      top: 0;
+      top: var(--xwdlv-sticky-top, 0px);
       z-index: 1;
       margin: 0;
       padding: 10px 0 6px;
@@ -390,15 +388,26 @@
     focusBoard();
   }
 
-  // NYT puts an ad and the puzzle title above the game, so the list would start
-  // halfway down the screen. Scroll the page so the toolbar (timer, Check,
-  // Reveal) is at the top and let the list fill the rest of the screen.
+  // NYT puts an ad and the puzzle title above the game. When the list opens,
+  // scroll the page so the toolbar (timer, Check, Reveal) is at the top.
+  function gameToolbar() {
+    return document.querySelector('.pz-game-toolbar, .xwd__toolbar--wrapper');
+  }
+
   function fitToScreen() {
-    const toolbar = document.querySelector('.pz-game-toolbar, .xwd__toolbar--wrapper');
-    const top = toolbar ? toolbar.getBoundingClientRect().top + window.scrollY : null;
-    const height = toolbar ? toolbar.getBoundingClientRect().height : 0;
-    document.documentElement.style.setProperty('--xwdlv-top', `${Math.round(height) + 8}px`);
-    if (top !== null) window.scrollTo({ top, behavior: 'smooth' });
+    const toolbar = gameToolbar();
+    if (toolbar) window.scrollTo({ top: toolbar.getBoundingClientRect().top + window.scrollY, behavior: 'smooth' });
+  }
+
+  // How much of the top of the window is covered by things that stay put while
+  // the page scrolls (NYT's toolbar, if it sticks), so the Across/Down headings
+  // stick just below it and the current clue isn't scrolled underneath it.
+  function coveredTop() {
+    const toolbar = gameToolbar();
+    if (!toolbar) return 0;
+    const pos = getComputedStyle(toolbar).position;
+    if (pos !== 'sticky' && pos !== 'fixed') return 0;
+    return Math.max(0, Math.round(toolbar.getBoundingClientRect().bottom));
   }
 
   function ensurePanel() {
@@ -492,11 +501,14 @@
   }
 
   function scrollRowIntoView(row) {
-    const p = panel.getBoundingClientRect();
+    const top = coveredTop();
+    document.documentElement.style.setProperty('--xwdlv-sticky-top', `${top}px`);
+    const heading = panel.querySelector('h3');
+    const visibleTop = top + (heading ? heading.getBoundingClientRect().height : 0);
     const r = row.getBoundingClientRect();
-    const header = 40;
-    if (r.top < p.top + header || r.bottom > p.bottom) {
-      panel.scrollTo({ top: panel.scrollTop + (r.top - p.top) - p.height / 3, behavior: 'smooth' });
+    if (r.top < visibleTop || r.bottom > window.innerHeight) {
+      const target = window.scrollY + r.top - visibleTop - (window.innerHeight - visibleTop) / 3;
+      window.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
     }
   }
 
