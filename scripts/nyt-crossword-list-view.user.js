@@ -415,31 +415,6 @@
   // With the game now as tall as the list, the pause screen got that tall too.
   // While it's showing in list view, make just the pause screen (never the
   // game or toolbar) one window tall and keep it in view below NYT's header.
-  let pinned = null; // { el, style }
-
-  function pauseScreen() {
-    const container = document.querySelector('.xwd-moment-container');
-    const game = document.querySelector('.xwd__board')?.closest('main') || document.querySelector('.xwd__board');
-    const btn = container && continueButton(container);
-    if (!btn || !game) return null;
-    let el = btn;
-    while (el.parentElement && el.parentElement !== container && !el.parentElement.contains(game)) el = el.parentElement;
-    if (el.contains(game) || el.querySelector('#xwdlv-panel, .xwd__toolbar--wrapper')) return null;
-    return el;
-  }
-
-  // The pause screen's resume control: any visible element whose own text is
-  // "Continue"/"Resume" (NYT doesn't always use a <button>).
-  function continueButton(root) {
-    for (const el of root.querySelectorAll('button, a, [role="button"], span, div')) {
-      if (el.children.length > 2) continue;
-      if (!/^(continue|resume)( (solving|playing|puzzle))?$/i.test(el.textContent.trim())) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height) return el.closest('button, a, [role="button"]') || el;
-    }
-    return null;
-  }
-
   function headerBottom() {
     let bottom = 0;
     for (const el of document.querySelectorAll('.pz-nav, header, [class*="pz-nav"]')) {
@@ -451,26 +426,44 @@
     return Math.round(bottom);
   }
 
-  function pinPauseScreen(on) {
-    const el = on ? pauseScreen() : null;
-    if (pinned && pinned.el !== el) {
-      if (pinned.style === null) pinned.el.removeAttribute('style');
-      else pinned.el.setAttribute('style', pinned.style);
-      pinned = null;
+  // NYT stacks its "moments" (game, start screen, pause screen, ...) in one
+  // grid cell, so every moment is as tall as the tallest one. In list view
+  // the game is several screens tall, which stretched the pause card to
+  // match. Keep every non-game moment one window tall and stuck just below
+  // NYT's header so the pause card stays normal-sized and on screen.
+  const pinned = new Map(); // el -> original style attribute
+
+  function overlayMoments() {
+    const container = document.querySelector('.xwd-moment-container');
+    const game = document.querySelector('.xwd__board');
+    if (!container || !game) return [];
+    return [...container.children].filter((c) => !c.contains(game) && !c.querySelector('#xwdlv-panel'));
+  }
+
+  function pinOverlayMoments(on) {
+    const want = new Set(on ? overlayMoments() : []);
+    for (const [el, style] of pinned) {
+      if (want.has(el) && el.isConnected) continue;
+      if (style === null) el.removeAttribute('style');
+      else el.setAttribute('style', style);
+      pinned.delete(el);
     }
-    if (!el || pinned) return;
     const top = headerBottom();
-    pinned = { el, style: el.getAttribute('style') };
-    const set = (k, v) => el.style.setProperty(k, v, 'important');
-    set('position', 'sticky');
-    set('top', `${top}px`);
-    set('height', `calc(100vh - ${top}px)`);
-    set('max-height', `calc(100vh - ${top}px)`);
-    set('align-self', 'flex-start');
+    for (const el of want) {
+      if (!pinned.has(el)) pinned.set(el, el.getAttribute('style'));
+      const set = (k, v) => el.style.setProperty(k, v, 'important');
+      set('position', 'sticky');
+      set('top', `${top}px`);
+      set('align-self', 'start');
+      set('height', `calc(100vh - ${top}px)`);
+      set('max-height', `calc(100vh - ${top}px)`);
+      set('min-height', '0');
+      set('overflow', 'auto');
+    }
   }
 
   function unclampAncestors(on) {
-    pinPauseScreen(on);
+    pinOverlayMoments(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
@@ -647,11 +640,10 @@
     if (badge) showDebug();
   }
 
-  // Dev builds only: describe the pause screen's boxes in the corner badge.
+  // Dev builds only: describe NYT's moments (game/pause/...) in the corner badge.
   function showDebug() {
     const head = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
-    const btn = continueButton(document.body);
-    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned ? pinned.el.className.slice(0, 30) : '-'} btn=${btn ? btn.tagName : '-'}`];
+    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned.size}`];
     const mc = document.querySelector('.xwd-moment-container');
     if (mc) {
       for (const c of mc.children) {
@@ -659,17 +651,6 @@
         const r = c.getBoundingClientRect();
         lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
       }
-    }
-    if (!btn) {
-      const text = lines.join('\n');
-      if (badge.textContent !== text) badge.textContent = text;
-      return;
-    }
-    for (let el = btn; el && !el.matches('body'); el = el.parentElement) {
-      const cs = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      lines.push(`${el.tagName.toLowerCase()}.${[...el.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} h=${cs.height} minh=${cs.minHeight} top=${Math.round(r.top)} rh=${Math.round(r.height)}`);
-      if (el.classList.contains('xwd-moment-container')) break;
     }
     const text = lines.join('\n');
     if (badge.textContent !== text) badge.textContent = text;
