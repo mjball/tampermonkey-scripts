@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.7
+// @version      0.8
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -397,7 +397,34 @@
   // scrolls. The containers' own styles come back when you switch to the grid.
   const unclamped = new Map(); // element -> its original style attribute
 
+  // NYT's pause / start screen covers the whole game area. With the game area
+  // now as tall as the list, it became as tall as the list too. While it's
+  // showing in list view, pin it to the window instead, keeping its width and
+  // horizontal position.
+  let moment = null; // { el, style }
+
+  function pinMoment(on) {
+    const el = document.querySelector('.xwd-moment-container');
+    const showing = on && el && el.offsetHeight > 0 && el.querySelector('button');
+    if (moment && (!showing || moment.el !== el)) {
+      if (moment.style === null) moment.el.removeAttribute('style');
+      else moment.el.setAttribute('style', moment.style);
+      moment = null;
+    }
+    if (!showing || moment) return;
+    const r = el.getBoundingClientRect();
+    moment = { el, style: el.getAttribute('style') };
+    const set = (k, v) => el.style.setProperty(k, v, 'important');
+    set('position', 'fixed');
+    set('left', `${Math.round(r.left)}px`);
+    set('width', `${Math.round(r.width)}px`);
+    set('top', '0px');
+    set('height', '100vh');
+    set('max-height', '100vh');
+  }
+
   function unclampAncestors(on) {
+    pinMoment(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
