@@ -1,0 +1,524 @@
+// ==UserScript==
+// @name         NYT Crossword List View
+// @namespace    nyt-crossword-list-view
+// @version      0.1
+// @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
+// @match        https://www.nytimes.com/crosswords/game/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+// NYT Crossword List View
+//
+// The NYT iOS app can show the crossword as a list: each clue is a row with its
+// answer squares in a horizontal line, so Down answers read left to right too.
+// The web player has no such view, so this script adds one.
+//
+// The list view is a mirror of the real game, not a second copy of it. The real
+// board stays on the page (moved off-screen) and keeps keyboard focus, so
+// typing, Backspace, Tab, pencil mode, rebus, check/reveal, the timer and your
+// saved progress all work exactly as they do normally. The list just shows the
+// board's state and turns clicks and arrow keys into selections on the board.
+
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'nyt-crossword-list-view:on';
+  const ON_CLASS = 'xwdlv-on';
+
+  let enabled = localStorage.getItem(STORAGE_KEY) === '1';
+  let panel = null;
+  let toggle = null;
+  let model = null; // { signature, cols, cells: Map(idx -> g), clues: [...] }
+  let lastSelectedKey = null;
+  let renderQueued = false;
+
+  // ---------------------------------------------------------------------------
+  // Reading the real board
+
+  const cellG = (idx) => document.getElementById(`cell-id-${idx}`);
+  const cellIndex = (g) => Number(g.id.replace('cell-id-', ''));
+  const isPlayable = (g) => g.getAttribute('role') === 'gridcell';
+  const rectOf = (g) => g.querySelector('rect');
+
+  // The cell's own <text> children: the clue number (if any) and the letter.
+  // NYT puts the letter in a middle-anchored <text> and mirrors it into a
+  // hidden child <text class="xwd__cell--hidden">.
+  function readCell(g) {
+    let label = '';
+    let guess = '';
+    for (const el of g.children) {
+      if (el.tagName.toLowerCase() !== 'text') continue;
+      if (el.getAttribute('text-anchor') === 'middle') {
+        const hidden = el.querySelector('.xwd__cell--hidden');
+        guess = (hidden ? hidden.textContent : el.textContent) || '';
+      } else {
+        label = el.textContent.trim();
+      }
+    }
+    const rect = rectOf(g);
+    const cls = rect ? rect.classList : { contains: () => false };
+    const badge = g.querySelector('use');
+    const badgeRef = badge ? (badge.getAttribute('href') || badge.getAttribute('xlink:href') || '') : '';
+    return {
+      label,
+      guess: guess.trim(),
+      selected: cls.contains('xwd__cell--selected'),
+      penciled: cls.contains('xwd__cell--penciled'),
+      shaded: cls.contains('xwd__cell--shaded'),
+      confirmed: cls.contains('xwd__assistance--confirmed'),
+      circled: !!g.querySelector('circle'),
+      badge: badgeRef.replace(/^#/, ''), // "revealed", "checked" or "modified"
+    };
+  }
+
+  function columnCount(gs) {
+    for (const g of gs) {
+      const r = Number(g.getAttribute('aria-rowindex'));
+      const c = Number(g.getAttribute('aria-colindex'));
+      if (r > 1 && c >= 1) return (cellIndex(g) - (c - 1)) / (r - 1);
+    }
+    return Math.max(0, ...gs.map((g) => Number(g.getAttribute('aria-colindex')) || 0));
+  }
+
+  function readClueLists() {
+    const lists = [];
+    for (const wrapper of document.querySelectorAll('.xwd__clue-list--wrapper')) {
+      const title = (wrapper.querySelector('.xwd__clue-list--title')?.textContent || '').trim();
+      const dir = /^d/i.test(title) ? 'down' : /^a/i.test(title) ? 'across' : null;
+      if (!dir) continue;
+      const items = [...wrapper.querySelectorAll('li.xwd__clue--li')].map((li) => ({
+        li,
+        dir,
+        label: (li.querySelector('.xwd__clue--label')?.textContent || '').trim(),
+        html: li.querySelector('.xwd__clue--text')?.innerHTML || '',
+      }));
+      lists.push({ dir, title, items });
+    }
+    // Across first, then Down, whatever order the page uses.
+    return lists.sort((a, b) => (a.dir === b.dir ? 0 : a.dir === 'across' ? -1 : 1));
+  }
+
+  function buildModel() {
+    const gs = [...document.querySelectorAll('g.xwd__cell[id^="cell-id-"]')];
+    const lists = readClueLists();
+    if (!gs.length || !lists.length) return null;
+
+    const cols = columnCount(gs);
+    const cells = new Map(gs.map((g) => [cellIndex(g), g]));
+    const byLabel = new Map();
+    for (const [idx, g] of cells) {
+      if (!isPlayable(g)) continue;
+      const { label } = readCell(g);
+      if (label) byLabel.set(label, idx);
+    }
+
+    const clues = [];
+    for (const list of lists) {
+      for (const item of list.items) {
+        const start = byLabel.get(item.label);
+        if (start === undefined) continue;
+        const step = item.dir === 'across' ? 1 : cols;
+        const run = [];
+        for (let i = start; cells.has(i) && isPlayable(cells.get(i)); i += step) {
+          run.push(i);
+          if (item.dir === 'across' && (i + 1) % cols === 0) break;
+        }
+        clues.push({ ...item, key: `${item.dir}:${item.label}`, cells: run });
+      }
+    }
+
+    const signature = `${cols}|${gs.length}|${clues.map((c) => `${c.key}=${c.cells.join(',')}`).join(';')}`;
+    return { signature, cols, cells, clues, lists };
+  }
+
+  function selectedClueKey() {
+    for (const wrapper of document.querySelectorAll('.xwd__clue-list--wrapper')) {
+      const li = wrapper.querySelector('li.xwd__clue--selected');
+      if (!li) continue;
+      const title = wrapper.querySelector('.xwd__clue-list--title')?.textContent || '';
+      const dir = /^d/i.test(title.trim()) ? 'down' : 'across';
+      return `${dir}:${(li.querySelector('.xwd__clue--label')?.textContent || '').trim()}`;
+    }
+    return null;
+  }
+
+  function relatedClueKeys() {
+    const keys = new Set();
+    for (const wrapper of document.querySelectorAll('.xwd__clue-list--wrapper')) {
+      const title = wrapper.querySelector('.xwd__clue-list--title')?.textContent || '';
+      const dir = /^d/i.test(title.trim()) ? 'down' : 'across';
+      for (const li of wrapper.querySelectorAll('li.xwd__clue--highlighted, li.xwd__clue--related')) {
+        keys.add(`${dir}:${(li.querySelector('.xwd__clue--label')?.textContent || '').trim()}`);
+      }
+    }
+    return keys;
+  }
+
+  function selectedCellIndex() {
+    const rect = document.querySelector('rect.xwd__cell--selected');
+    const g = rect && rect.closest('g.xwd__cell');
+    return g ? cellIndex(g) : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Driving the real board
+
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+  function clickEl(el) {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 }));
+  }
+
+  function focusBoard() {
+    const idx = selectedCellIndex();
+    const g = idx === null ? null : cellG(idx);
+    if (g && document.activeElement !== g) g.focus({ preventScroll: true });
+  }
+
+  // Select one square of one clue. Clicking a square on the board selects it in
+  // the current direction; clicking the selected square flips the direction.
+  async function selectCell(idx, clueKey) {
+    const g = cellG(idx);
+    if (!g) return;
+    if (selectedCellIndex() !== idx) {
+      clickEl(g);
+      await nextFrame();
+    }
+    if (selectedClueKey() !== clueKey) {
+      clickEl(g);
+      await nextFrame();
+    }
+    focusBoard();
+  }
+
+  // Select a whole clue the way clicking it in the real clue list does.
+  async function selectClue(clue) {
+    clickEl(clue.li);
+    await nextFrame();
+    focusBoard();
+  }
+
+  // ---------------------------------------------------------------------------
+  // The list view
+
+  const CSS = `
+    .${ON_CLASS} .xwd__layout_clueBarAndBoard,
+    .${ON_CLASS} .xwd__layout--cluelists {
+      position: fixed !important;
+      left: -10000px !important;
+      top: 0 !important;
+    }
+    #xwdlv-panel {
+      display: none;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 900px;
+      margin: 0 auto;
+      max-height: calc(100vh - 160px);
+      overflow-y: auto;
+      padding: 0 12px 40vh;
+      font-family: nyt-franklin, helvetica, arial, sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .${ON_CLASS} #xwdlv-panel { display: block; }
+    #xwdlv-panel h3 {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      margin: 0;
+      padding: 10px 0 6px;
+      background: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      border-bottom: 1px solid #ccc;
+    }
+    .xwdlv-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 8px;
+      border-bottom: 1px solid #eee;
+      border-left: 6px solid transparent;
+      cursor: pointer;
+    }
+    .xwdlv-row.xwdlv-related { background: #f4f4f4; }
+    .xwdlv-row.xwdlv-selected { background: #dcefff; border-left-color: #4f85e5; }
+    .xwdlv-row.xwdlv-filled .xwdlv-clue { color: #959595; }
+    .xwdlv-clue { display: flex; gap: 8px; font-size: 16px; line-height: 1.3; }
+    .xwdlv-num { font-weight: 700; min-width: 2.2em; text-align: right; }
+    .xwdlv-cells { display: flex; flex-wrap: wrap; gap: 0; padding-left: calc(2.2em + 8px); }
+    .xwdlv-cell {
+      position: relative;
+      box-sizing: border-box;
+      width: 34px;
+      height: 34px;
+      margin: 0 -1px 0 0;
+      border: 1px solid #555;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 400;
+      text-transform: uppercase;
+    }
+    .xwdlv-cell.xwdlv-shaded { background: #dcdcdc; }
+    .xwdlv-selected .xwdlv-cell { background: #a7d8ff; }
+    .xwdlv-cell.xwdlv-cur { background: #ffda00 !important; }
+    .xwdlv-cell.xwdlv-pencil { color: #959595; }
+    .xwdlv-cell.xwdlv-rebus { font-size: 11px; }
+    .xwdlv-cell.xwdlv-circled::before {
+      content: '';
+      position: absolute;
+      inset: 1px;
+      border: 1px solid #777;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+    .xwdlv-cell.xwdlv-confirmed { color: #2860d8; }
+    .xwdlv-cell.xwdlv-revealed::after,
+    .xwdlv-cell.xwdlv-checked::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      right: 0;
+      border-style: solid;
+      border-width: 0 8px 8px 0;
+      border-color: transparent #e63333 transparent transparent;
+    }
+    .xwdlv-cell.xwdlv-checked::after {
+      border: none;
+      width: 140%;
+      height: 1px;
+      top: 50%;
+      left: -20%;
+      background: #e63333;
+      transform: rotate(-45deg);
+    }
+    #xwdlv-toggle {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 1000;
+      padding: 8px 14px;
+      border: 1px solid #000;
+      border-radius: 20px;
+      background: #fff;
+      color: #000;
+      font: 600 14px nyt-franklin, helvetica, arial, sans-serif;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    }
+    .${ON_CLASS} #xwdlv-toggle { background: #000; color: #fff; }
+  `;
+
+  function addStyles() {
+    const style = document.createElement('style');
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  function ensureToggle() {
+    if (toggle && toggle.isConnected) return;
+    toggle = document.createElement('button');
+    toggle.id = 'xwdlv-toggle';
+    toggle.type = 'button';
+    toggle.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the board
+    toggle.addEventListener('click', () => setEnabled(!enabled));
+    document.body.appendChild(toggle);
+    updateToggle();
+  }
+
+  function updateToggle() {
+    if (toggle) toggle.textContent = enabled ? 'Grid view' : 'List view';
+  }
+
+  function setEnabled(on) {
+    enabled = on;
+    localStorage.setItem(STORAGE_KEY, on ? '1' : '0');
+    document.documentElement.classList.toggle(ON_CLASS, on);
+    updateToggle();
+    lastSelectedKey = null;
+    scheduleRender();
+    focusBoard();
+  }
+
+  function ensurePanel() {
+    if (panel && panel.isConnected) return true;
+    const anchor = document.querySelector('.xwd__layout_clueBarAndBoard');
+    if (!anchor) return false;
+    panel = document.createElement('div');
+    panel.id = 'xwdlv-panel';
+    panel.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the board
+    panel.addEventListener('click', onPanelClick);
+    anchor.parentNode.insertBefore(panel, anchor);
+    model = null;
+    return true;
+  }
+
+  function buildPanel() {
+    panel.textContent = '';
+    for (const list of model.lists) {
+      const h = document.createElement('h3');
+      h.textContent = list.title;
+      panel.appendChild(h);
+      for (const clue of model.clues.filter((c) => c.dir === list.dir)) {
+        const row = document.createElement('div');
+        row.className = 'xwdlv-row';
+        row.dataset.key = clue.key;
+
+        const text = document.createElement('div');
+        text.className = 'xwdlv-clue';
+        const num = document.createElement('span');
+        num.className = 'xwdlv-num';
+        num.textContent = clue.label;
+        const body = document.createElement('span');
+        body.className = 'xwdlv-text';
+        body.innerHTML = clue.html; // NYT's own clue markup (italics etc.)
+        text.append(num, body);
+
+        const cells = document.createElement('div');
+        cells.className = 'xwdlv-cells';
+        for (const idx of clue.cells) {
+          const cell = document.createElement('div');
+          cell.className = 'xwdlv-cell';
+          cell.dataset.idx = idx;
+          cells.appendChild(cell);
+        }
+        row.append(text, cells);
+        clue.row = row;
+        panel.appendChild(row);
+      }
+    }
+  }
+
+  function updatePanel() {
+    const selKey = selectedClueKey();
+    const related = relatedClueKeys();
+    const curIdx = selectedCellIndex();
+    const state = new Map();
+    for (const [idx, g] of model.cells) if (isPlayable(g)) state.set(idx, readCell(g));
+
+    for (const clue of model.clues) {
+      const row = clue.row;
+      row.classList.toggle('xwdlv-selected', clue.key === selKey);
+      row.classList.toggle('xwdlv-related', clue.key !== selKey && related.has(clue.key));
+      let filled = true;
+      row.querySelectorAll('.xwdlv-cell').forEach((el, i) => {
+        const idx = clue.cells[i];
+        const s = state.get(idx);
+        if (!s) return;
+        if (!s.guess) filled = false;
+        if (el.textContent !== s.guess) el.textContent = s.guess;
+        el.classList.toggle('xwdlv-cur', clue.key === selKey && idx === curIdx);
+        el.classList.toggle('xwdlv-pencil', s.penciled);
+        el.classList.toggle('xwdlv-rebus', s.guess.length > 1);
+        el.classList.toggle('xwdlv-circled', s.circled);
+        el.classList.toggle('xwdlv-shaded', s.shaded);
+        el.classList.toggle('xwdlv-confirmed', s.confirmed);
+        el.classList.toggle('xwdlv-revealed', s.badge === 'revealed');
+        el.classList.toggle('xwdlv-checked', s.badge === 'checked');
+      });
+      row.classList.toggle('xwdlv-filled', filled);
+    }
+
+    if (selKey && selKey !== lastSelectedKey) {
+      lastSelectedKey = selKey;
+      const clue = model.clues.find((c) => c.key === selKey);
+      if (clue) scrollRowIntoView(clue.row);
+    }
+  }
+
+  function scrollRowIntoView(row) {
+    const p = panel.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    const header = 40;
+    if (r.top < p.top + header || r.bottom > p.bottom) {
+      panel.scrollTo({ top: panel.scrollTop + (r.top - p.top) - p.height / 3, behavior: 'smooth' });
+    }
+  }
+
+  function render() {
+    renderQueued = false;
+    if (!ensurePanel()) return;
+    ensureToggle();
+    if (!enabled) return;
+    const next = buildModel();
+    if (!next) return;
+    if (!model || model.signature !== next.signature) {
+      model = next;
+      buildPanel();
+    } else {
+      // Clue <li>s and cells can be re-created by React; keep fresh references.
+      model.cells = next.cells;
+      next.clues.forEach((c, i) => (model.clues[i].li = c.li));
+    }
+    updatePanel();
+  }
+
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(render);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input
+
+  function onPanelClick(e) {
+    if (!model) return;
+    const row = e.target.closest('.xwdlv-row');
+    if (!row) return;
+    const clue = model.clues.find((c) => c.key === row.dataset.key);
+    if (!clue) return;
+    const cell = e.target.closest('.xwdlv-cell');
+    if (cell) selectCell(Number(cell.dataset.idx), clue.key);
+    else selectClue(clue);
+  }
+
+  // In the list, Left/Right move within the current answer and Up/Down move to
+  // the previous/next clue. Everything else goes to the game untouched.
+  function onKeyDown(e) {
+    if (!enabled || !model) return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const t = e.target;
+    if (!(t instanceof Element) || !t.closest('g.xwd__cell, main')) return;
+    if (t.closest('.xwd__toolbar--wrapper, input, textarea, [contenteditable]')) return;
+
+    const selKey = selectedClueKey();
+    const i = model.clues.findIndex((c) => c.key === selKey);
+    if (i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const clue = model.clues[i];
+
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const pos = clue.cells.indexOf(selectedCellIndex());
+      const to = pos + (e.key === 'ArrowRight' ? 1 : -1);
+      if (pos >= 0 && to >= 0 && to < clue.cells.length) selectCell(clue.cells[to], clue.key);
+    } else {
+      const n = model.clues.length;
+      const to = model.clues[(i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n];
+      selectClue(to);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Start-up
+
+  addStyles();
+  document.documentElement.classList.toggle(ON_CLASS, enabled);
+  window.addEventListener('keydown', onKeyDown, true);
+
+  new MutationObserver((records) => {
+    if (panel && records.every((r) => panel.contains(r.target))) return;
+    scheduleRender();
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+
+  scheduleRender();
+})();
