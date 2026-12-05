@@ -462,12 +462,13 @@
     }
   }
 
-  // The pause card ("Your game is paused" / Continue) lives inside the game
-  // itself and is sized to cover the puzzle area, which in list view is
-  // thousands of pixels tall. Find the card's outermost box (the one that
-  // doesn't also hold the board or list) and give it a fixed, grid-sized box
-  // centered in the visible part of the window.
-  let pauseCard = null; // { el, style }
+  // NYT's modals (pause, "Ready to start", congrats) live in
+  // #portal-game-modals inside .pz-game-screen: an absolutely positioned
+  // .xwd__modal--wrapper covering the whole game screen, whose
+  // .xwd__modal--body stretches to fill it. In list view the game screen is
+  // thousands of pixels tall, so the modal was too. Pin the wrapper to the
+  // visible window and give the body a grid-sized height.
+  const modalStyled = new Map(); // el -> original style attribute
 
   function continueButton(root) {
     for (const el of root.querySelectorAll('button, a, [role="button"]')) {
@@ -478,53 +479,44 @@
     return null;
   }
 
-  function findPauseCard() {
-    const container = document.querySelector('.xwd-moment-container') || document.body;
-    const btn = continueButton(container);
-    if (!btn) return null;
-    const holdsGame = (el) => el.querySelector('.xwd__board, #xwdlv-panel, .xwd__toolbar--wrapper, .pz-game-toolbar');
-    let el = btn;
-    while (el.parentElement && el.parentElement !== container && !holdsGame(el.parentElement)) el = el.parentElement;
-    return holdsGame(el) || el === document.body ? null : el;
+  function styleModal(el, props) {
+    if (!modalStyled.has(el)) modalStyled.set(el, el.getAttribute('style'));
+    for (const [k, v] of Object.entries(props)) {
+      if (el.style.getPropertyValue(k) !== v || el.style.getPropertyPriority(k) !== 'important') el.style.setProperty(k, v, 'important');
+    }
   }
 
-  function sizePauseCard(on) {
-    const el = on ? findPauseCard() : null;
-    if (pauseCard && (pauseCard.el !== el || !el.isConnected)) {
-      if (pauseCard.style === null) pauseCard.el.removeAttribute('style');
-      else pauseCard.el.setAttribute('style', pauseCard.style);
-      pauseCard = null;
-    }
-    if (!el) return;
-    if (!pauseCard) {
-      pauseCard = { el, style: el.getAttribute('style') };
-      pauseCard.width = Math.min(Math.round(el.getBoundingClientRect().width) || 660, 660);
-    }
+  function sizeModals(on) {
+    const wrappers = on ? [...document.querySelectorAll('.xwd__modal--wrapper')] : [];
+    const keep = new Set();
     const top = coveredTop();
     const avail = window.innerHeight - top;
     const h = Math.max(240, Math.min(660, avail - 32));
-    const want = {
-      position: 'fixed',
-      top: `${Math.round(top + (avail - h) / 2)}px`,
-      left: '50%',
-      transform: 'translateX(-50%)',
-      width: `${pauseCard.width}px`,
-      height: `${h}px`,
-      'max-height': `${h}px`,
-      'min-height': '0',
-      bottom: 'auto',
-      right: 'auto',
-      'z-index': '10',
-      overflow: 'auto',
-    };
-    for (const [k, v] of Object.entries(want)) {
-      if (el.style.getPropertyValue(k) !== v || el.style.getPropertyPriority(k) !== 'important') el.style.setProperty(k, v, 'important');
+    for (const w of wrappers) {
+      styleModal(w, { position: 'fixed', top: `${top}px`, left: '0', right: '0', bottom: '0', height: 'auto', 'max-height': 'none', 'z-index': '20' });
+      keep.add(w);
+      const body = w.querySelector('.xwd__modal--body');
+      if (body) {
+        styleModal(body, { height: `${h}px`, 'max-height': `${h}px`, 'min-height': '0', 'align-self': 'center', 'margin-top': 'auto', 'margin-bottom': 'auto', overflow: 'auto' });
+        keep.add(body);
+      }
+      const content = w.querySelector('.xwd__modal--content');
+      if (content) {
+        styleModal(content, { 'max-height': '100%', 'min-height': '0' });
+        keep.add(content);
+      }
+    }
+    for (const [el, style] of modalStyled) {
+      if (keep.has(el) && el.isConnected) continue;
+      if (style === null) el.removeAttribute('style');
+      else el.setAttribute('style', style);
+      modalStyled.delete(el);
     }
   }
 
   function unclampAncestors(on) {
     pinOverlayMoments(on);
-    sizePauseCard(on);
+    sizeModals(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
@@ -715,9 +707,9 @@
     }
     const btn = continueButton(document.body);
     if (btn) {
-      lines.push(`  card=${pauseCard ? pauseCard.el.tagName + '.' + [...pauseCard.el.classList].join('.').slice(0, 40) : '-'}`);
+      lines.push(`  modalStyled=${modalStyled.size}`);
       let n = 0;
-      for (let el = btn; el && el !== document.body && n < 9; el = el.parentElement, n++) {
+      for (let el = btn; el && el !== document.body && n < 6; el = el.parentElement, n++) {
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
         lines.push(`  ${el.tagName.toLowerCase()}.${[...el.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} top=${Math.round(r.top)} rh=${Math.round(r.height)} w=${Math.round(r.width)}`);
