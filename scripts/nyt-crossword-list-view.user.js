@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.9
+// @version      0.10
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -24,6 +24,19 @@
 
 (() => {
   'use strict';
+
+  // On old test puzzles the dev loader (scripts/dev/) runs the newest dev
+  // build instead; the installed copy steps aside so the two don't both run.
+  const isDevCopy = !!(document.currentScript && document.currentScript.dataset.xwdlvDev);
+  if (document.documentElement.hasAttribute('data-xwdlv-dev') && !isDevCopy) return;
+  let badge = null;
+  if (isDevCopy) {
+    badge = document.createElement('div');
+    badge.textContent = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
+    badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;max-width:60vw;padding:2px 6px;background:#ffe08a;color:#000;font:11px/1.3 monospace;white-space:pre-wrap;pointer-events:none';
+    badge.id = 'xwdlv-dev-badge';
+    document.body.appendChild(badge);
+  }
 
   const STORAGE_KEY = 'nyt-crossword-list-view:on';
   const ON_CLASS = 'xwdlv-on';
@@ -397,7 +410,55 @@
   // scrolls. The containers' own styles come back when you switch to the grid.
   const unclamped = new Map(); // element -> its original style attribute
 
+  // The whole game sits inside NYT's ".xwd-moment-container", next to the
+  // pause screen, and the pause screen stretches to the container's height.
+  // With the game now as tall as the list, the pause screen got that tall too.
+  // While it's showing in list view, make just the pause screen (never the
+  // game or toolbar) one window tall and keep it in view below NYT's header.
+  let pinned = null; // { el, style }
+
+  function pauseScreen() {
+    const container = document.querySelector('.xwd-moment-container');
+    const game = document.querySelector('.xwd__board')?.closest('main') || document.querySelector('.xwd__board');
+    const btn = container && [...container.querySelectorAll('button')].find((b) => b.offsetParent && /^(continue|play|resume)\b/i.test(b.textContent.trim()));
+    if (!btn || !game) return null;
+    let el = btn;
+    while (el.parentElement && el.parentElement !== container && !el.parentElement.contains(game)) el = el.parentElement;
+    if (el.contains(game) || el.querySelector('#xwdlv-panel, .xwd__toolbar--wrapper')) return null;
+    return el;
+  }
+
+  function headerBottom() {
+    let bottom = 0;
+    for (const el of document.querySelectorAll('.pz-nav, header, [class*="pz-nav"]')) {
+      const pos = getComputedStyle(el).position;
+      if (pos !== 'sticky' && pos !== 'fixed') continue;
+      const r = el.getBoundingClientRect();
+      if (r.top <= 0 && r.bottom > bottom && r.bottom < window.innerHeight / 3) bottom = r.bottom;
+    }
+    return Math.round(bottom);
+  }
+
+  function pinPauseScreen(on) {
+    const el = on ? pauseScreen() : null;
+    if (pinned && pinned.el !== el) {
+      if (pinned.style === null) pinned.el.removeAttribute('style');
+      else pinned.el.setAttribute('style', pinned.style);
+      pinned = null;
+    }
+    if (!el || pinned) return;
+    const top = headerBottom();
+    pinned = { el, style: el.getAttribute('style') };
+    const set = (k, v) => el.style.setProperty(k, v, 'important');
+    set('position', 'sticky');
+    set('top', `${top}px`);
+    set('height', `calc(100vh - ${top}px)`);
+    set('max-height', `calc(100vh - ${top}px)`);
+    set('align-self', 'flex-start');
+  }
+
   function unclampAncestors(on) {
+    pinPauseScreen(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
@@ -427,24 +488,28 @@
   // NYT puts an ad and the puzzle title above the game. When the list opens,
   // scroll the page so the toolbar (timer, Check, Reveal) is at the top.
   function gameToolbar() {
-    return document.querySelector('.pz-game-toolbar, .xwd__toolbar--wrapper');
+    // NYT has more than one toolbar wrapper; use the one that's actually on screen.
+    return [...document.querySelectorAll('.pz-game-toolbar, .xwd__toolbar--wrapper')].find((el) => el.getBoundingClientRect().height > 0) || null;
   }
 
   function fitToScreen() {
     const toolbar = gameToolbar();
-    if (toolbar) window.scrollTo({ top: toolbar.getBoundingClientRect().top + window.scrollY, behavior: 'smooth' });
+    if (toolbar) window.scrollTo({ top: toolbar.getBoundingClientRect().top + window.scrollY - headerBottom(), behavior: 'smooth' });
   }
 
   // How much of the top of the window is covered by things that stay put while
   // the page scrolls (NYT's toolbar, if it sticks), so the Across/Down headings
   // stick just below it and the current clue isn't scrolled underneath it.
   function coveredTop() {
+    let top = headerBottom();
     const toolbar = gameToolbar();
-    if (!toolbar) return 0;
-    const pos = getComputedStyle(toolbar).position;
-    if (pos !== 'sticky' && pos !== 'fixed') return 0;
-    return Math.max(0, Math.round(toolbar.getBoundingClientRect().bottom));
+    if (toolbar) {
+      const pos = getComputedStyle(toolbar).position;
+      if (pos === 'sticky' || pos === 'fixed') top = Math.max(top, Math.round(toolbar.getBoundingClientRect().bottom));
+    }
+    return top;
   }
+
 
   function ensurePanel() {
     if (panel && panel.isConnected) return true;
@@ -567,6 +632,26 @@
     }
     updatePanel();
     unclampAncestors(true);
+    if (badge) showDebug();
+  }
+
+  // Dev builds only: describe the pause screen's boxes in the corner badge.
+  function showDebug() {
+    const head = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
+    const btn = [...document.querySelectorAll('.xwd-moment-container button')].find((b) => /^continue$/i.test(b.textContent.trim()));
+    if (!btn) {
+      if (badge.textContent !== head) badge.textContent = head;
+      return;
+    }
+    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned ? pinned.el.className.slice(0, 30) : '-'}`];
+    for (let el = btn; el && !el.matches('body'); el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      lines.push(`${el.tagName.toLowerCase()}.${[...el.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} h=${cs.height} minh=${cs.minHeight} top=${Math.round(r.top)} rh=${Math.round(r.height)}`);
+      if (el.classList.contains('xwd-moment-container')) break;
+    }
+    const text = lines.join('\n');
+    if (badge.textContent !== text) badge.textContent = text;
   }
 
   function scheduleRender() {
