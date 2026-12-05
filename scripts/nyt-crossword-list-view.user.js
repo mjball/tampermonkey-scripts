@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.1
+// @version      0.2
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -215,7 +215,7 @@
       width: 100%;
       max-width: 900px;
       margin: 0 auto;
-      max-height: calc(100vh - 160px);
+      max-height: calc(100vh - var(--xwdlv-top, 60px));
       overflow-y: auto;
       padding: 0 12px 40vh;
       font-family: nyt-franklin, helvetica, arial, sans-serif;
@@ -344,7 +344,19 @@
     updateToggle();
     lastSelectedKey = null;
     scheduleRender();
+    if (on) fitToScreen();
     focusBoard();
+  }
+
+  // NYT puts an ad and the puzzle title above the game, so the list would start
+  // halfway down the screen. Scroll the page so the toolbar (timer, Check,
+  // Reveal) is at the top and let the list fill the rest of the screen.
+  function fitToScreen() {
+    const toolbar = document.querySelector('.pz-game-toolbar, .xwd__toolbar--wrapper');
+    const top = toolbar ? toolbar.getBoundingClientRect().top + window.scrollY : null;
+    const height = toolbar ? toolbar.getBoundingClientRect().height : 0;
+    document.documentElement.style.setProperty('--xwdlv-top', `${Math.round(height) + 8}px`);
+    if (top !== null) window.scrollTo({ top, behavior: 'smooth' });
   }
 
   function ensurePanel() {
@@ -450,8 +462,10 @@
     const next = buildModel();
     if (!next) return;
     if (!model || model.signature !== next.signature) {
+      const first = !model;
       model = next;
       buildPanel();
+      if (first) fitToScreen();
     } else {
       // Clue <li>s and cells can be re-created by React; keep fresh references.
       model.cells = next.cells;
