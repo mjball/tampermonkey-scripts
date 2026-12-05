@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.2
+// @version      0.3
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -361,7 +361,11 @@
 
   function ensurePanel() {
     if (panel && panel.isConnected) return true;
-    const anchor = document.querySelector('.xwd__layout_clueBarAndBoard');
+    if (!document.querySelector('g.xwd__cell')) return false;
+    const anchor =
+      document.querySelector('.xwd__layout_clueBarAndBoard') ||
+      document.querySelector('.xwd__board')?.closest('[class*="xwd__layout"]') ||
+      document.querySelector('.xwd__board');
     if (!anchor) return false;
     panel = document.createElement('div');
     panel.id = 'xwdlv-panel';
@@ -535,4 +539,27 @@
   }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
 
   scheduleRender();
+
+  // If nothing shows up, leave a note in the console saying what the script
+  // found on the page, so a layout change on NYT's side is easy to spot.
+  const LOG = '[NYT list view]';
+  const version = typeof GM_info !== 'undefined' ? GM_info.script.version : '?';
+  console.info(LOG, `v${version} loaded on ${location.pathname}`);
+  setTimeout(() => {
+    if (toggle && toggle.isConnected) {
+      console.info(LOG, 'button added');
+      return;
+    }
+    const count = (sel) => document.querySelectorAll(sel).length;
+    const layout = [...new Set([...document.querySelectorAll('[class*="xwd__layout"]')].flatMap((el) => [...el.classList]))];
+    console.warn(LOG, 'no button yet (still on the Play screen?)', {
+      cells: count('g.xwd__cell'),
+      board: count('.xwd__board'),
+      clueBarAndBoard: count('.xwd__layout_clueBarAndBoard'),
+      clueLists: count('.xwd__clue-list--wrapper'),
+      clues: count('li.xwd__clue--li'),
+      layout,
+      width: window.innerWidth,
+    });
+  }, 8000);
 })();
