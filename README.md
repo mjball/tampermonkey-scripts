@@ -20,6 +20,7 @@ Scripts I don't use anymore, kept for reference.
 ## Installing a script
 
 1. In Chrome, go to `chrome://extensions`, click **Details** on Tampermonkey and turn on **Allow User Scripts**.
-2. Click the Tampermonkey icon → **Create a new script**, replace the template with the file's contents and save (⌘S).
+2. Open the script's raw link. Tampermonkey shows its install page; click **Install**.
+   - NYT Crossword List View: https://raw.githubusercontent.com/mjball/tampermonkey-scripts/main/scripts/nyt-crossword-list-view.user.js
 
-This repo is private, so Tampermonkey can't install or update scripts straight from GitHub links.
+Scripts with `@updateURL` pointing at their raw link on `main` update themselves: bump `@version`, merge to `main`, and Tampermonkey picks it up on its next update check (or right away from Tampermonkey → Utilities → Check for userscript updates).

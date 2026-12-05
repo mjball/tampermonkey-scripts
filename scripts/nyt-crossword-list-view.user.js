@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.5
+// @version      0.6
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/mjball/tampermonkey-scripts/main/scripts/nyt-crossword-list-view.user.js
+// @downloadURL  https://raw.githubusercontent.com/mjball/tampermonkey-scripts/main/scripts/nyt-crossword-list-view.user.js
 // ==/UserScript==
 
 // NYT Crossword List View
