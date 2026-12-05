@@ -7,6 +7,7 @@ My userscripts for [Tampermonkey](https://www.tampermonkey.net/).
 | Script | What it does |
 | --- | --- |
 | [Email Field Unlocker](scripts/email-field-unlocker.user.js) | Turns email fields into plain text fields so macOS text replacements (like `m@g` → my email address) expand in Chrome, which skips them in `type="email"` fields. Also trims the space the replacement leaves behind. Works on any site: plain HTML pages as well as framework apps, including React 19, which re-applies `type="email"` on every re-render. |
+| [NYT Crossword List View](scripts/nyt-crossword-list-view.user.js) | Adds a **List view** button to the NYT crossword web player that shows every clue, Across and Down, as a row with its answer squares laid out horizontally, like the iOS app's list view. Typing still goes to the real puzzle, so checking, pencil, rebus, the timer and saved progress work as usual. In the list, ←/→ move within an answer and ↑/↓ move between clues. |
 
 ## Archive
 
@@ -19,6 +20,7 @@ Scripts I don't use anymore, kept for reference.
 ## Installing a script
 
 1. In Chrome, go to `chrome://extensions`, click **Details** on Tampermonkey and turn on **Allow User Scripts**.
-2. Click the Tampermonkey icon → **Create a new script**, replace the template with the file's contents and save (⌘S).
+2. Open the script's raw link. Tampermonkey shows its install page; click **Install**.
+   - NYT Crossword List View: https://raw.githubusercontent.com/mjball/tampermonkey-scripts/main/scripts/nyt-crossword-list-view.user.js
 
-This repo is private, so Tampermonkey can't install or update scripts straight from GitHub links.
+Scripts with `@updateURL` pointing at their raw link on `main` update themselves: bump `@version`, merge to `main`, and Tampermonkey picks it up on its next update check (or right away from Tampermonkey → Utilities → Check for userscript updates).
