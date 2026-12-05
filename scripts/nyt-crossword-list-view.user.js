@@ -33,7 +33,7 @@
   if (isDevCopy) {
     badge = document.createElement('div');
     badge.textContent = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
-    badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;max-width:60vw;padding:2px 6px;background:#ffe08a;color:#000;font:11px/1.3 monospace;white-space:pre-wrap;pointer-events:none';
+    badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;max-width:60vw;padding:2px 6px;background:#ffe08a;color:#000;font:12px/1.35 monospace;white-space:pre-wrap;pointer-events:none';
     badge.id = 'xwdlv-dev-badge';
     document.body.appendChild(badge);
   }
@@ -420,12 +420,24 @@
   function pauseScreen() {
     const container = document.querySelector('.xwd-moment-container');
     const game = document.querySelector('.xwd__board')?.closest('main') || document.querySelector('.xwd__board');
-    const btn = container && [...container.querySelectorAll('button')].find((b) => b.offsetParent && /^(continue|play|resume)\b/i.test(b.textContent.trim()));
+    const btn = container && continueButton(container);
     if (!btn || !game) return null;
     let el = btn;
     while (el.parentElement && el.parentElement !== container && !el.parentElement.contains(game)) el = el.parentElement;
     if (el.contains(game) || el.querySelector('#xwdlv-panel, .xwd__toolbar--wrapper')) return null;
     return el;
+  }
+
+  // The pause screen's resume control: any visible element whose own text is
+  // "Continue"/"Resume" (NYT doesn't always use a <button>).
+  function continueButton(root) {
+    for (const el of root.querySelectorAll('button, a, [role="button"], span, div')) {
+      if (el.children.length > 2) continue;
+      if (!/^(continue|resume)( (solving|playing|puzzle))?$/i.test(el.textContent.trim())) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) return el.closest('button, a, [role="button"]') || el;
+    }
+    return null;
   }
 
   function headerBottom() {
@@ -638,12 +650,21 @@
   // Dev builds only: describe the pause screen's boxes in the corner badge.
   function showDebug() {
     const head = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
-    const btn = [...document.querySelectorAll('.xwd-moment-container button')].find((b) => /^continue$/i.test(b.textContent.trim()));
+    const btn = continueButton(document.body);
+    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned ? pinned.el.className.slice(0, 30) : '-'} btn=${btn ? btn.tagName : '-'}`];
+    const mc = document.querySelector('.xwd-moment-container');
+    if (mc) {
+      for (const c of mc.children) {
+        const cs = getComputedStyle(c);
+        const r = c.getBoundingClientRect();
+        lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
+      }
+    }
     if (!btn) {
-      if (badge.textContent !== head) badge.textContent = head;
+      const text = lines.join('\n');
+      if (badge.textContent !== text) badge.textContent = text;
       return;
     }
-    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned ? pinned.el.className.slice(0, 30) : '-'}`];
     for (let el = btn; el && !el.matches('body'); el = el.parentElement) {
       const cs = getComputedStyle(el);
       const r = el.getBoundingClientRect();
