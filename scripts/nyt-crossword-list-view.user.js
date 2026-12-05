@@ -462,8 +462,69 @@
     }
   }
 
+  // The pause card ("Your game is paused" / Continue) lives inside the game
+  // itself and is sized to cover the puzzle area, which in list view is
+  // thousands of pixels tall. Find the card's outermost box (the one that
+  // doesn't also hold the board or list) and give it a fixed, grid-sized box
+  // centered in the visible part of the window.
+  let pauseCard = null; // { el, style }
+
+  function continueButton(root) {
+    for (const el of root.querySelectorAll('button, a, [role="button"]')) {
+      if (!/^(continue|resume)\b/i.test(el.textContent.trim())) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) return el;
+    }
+    return null;
+  }
+
+  function findPauseCard() {
+    const container = document.querySelector('.xwd-moment-container') || document.body;
+    const btn = continueButton(container);
+    if (!btn) return null;
+    const holdsGame = (el) => el.querySelector('.xwd__board, #xwdlv-panel, .xwd__toolbar--wrapper, .pz-game-toolbar');
+    let el = btn;
+    while (el.parentElement && el.parentElement !== container && !holdsGame(el.parentElement)) el = el.parentElement;
+    return holdsGame(el) || el === document.body ? null : el;
+  }
+
+  function sizePauseCard(on) {
+    const el = on ? findPauseCard() : null;
+    if (pauseCard && (pauseCard.el !== el || !el.isConnected)) {
+      if (pauseCard.style === null) pauseCard.el.removeAttribute('style');
+      else pauseCard.el.setAttribute('style', pauseCard.style);
+      pauseCard = null;
+    }
+    if (!el) return;
+    if (!pauseCard) {
+      pauseCard = { el, style: el.getAttribute('style') };
+      pauseCard.width = Math.min(Math.round(el.getBoundingClientRect().width) || 660, 660);
+    }
+    const top = coveredTop();
+    const avail = window.innerHeight - top;
+    const h = Math.max(240, Math.min(660, avail - 32));
+    const want = {
+      position: 'fixed',
+      top: `${Math.round(top + (avail - h) / 2)}px`,
+      left: '50%',
+      transform: 'translateX(-50%)',
+      width: `${pauseCard.width}px`,
+      height: `${h}px`,
+      'max-height': `${h}px`,
+      'min-height': '0',
+      bottom: 'auto',
+      right: 'auto',
+      'z-index': '10',
+      overflow: 'auto',
+    };
+    for (const [k, v] of Object.entries(want)) {
+      if (el.style.getPropertyValue(k) !== v || el.style.getPropertyPriority(k) !== 'important') el.style.setProperty(k, v, 'important');
+    }
+  }
+
   function unclampAncestors(on) {
     pinOverlayMoments(on);
+    sizePauseCard(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
@@ -650,6 +711,16 @@
         const cs = getComputedStyle(c);
         const r = c.getBoundingClientRect();
         lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
+      }
+    }
+    const btn = continueButton(document.body);
+    if (btn) {
+      lines.push(`  card=${pauseCard ? pauseCard.el.tagName + '.' + [...pauseCard.el.classList].join('.').slice(0, 40) : '-'}`);
+      let n = 0;
+      for (let el = btn; el && el !== document.body && n < 9; el = el.parentElement, n++) {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        lines.push(`  ${el.tagName.toLowerCase()}.${[...el.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} top=${Math.round(r.top)} rh=${Math.round(r.height)} w=${Math.round(r.width)}`);
       }
     }
     const text = lines.join('\n');
