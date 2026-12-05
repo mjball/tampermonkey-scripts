@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.9
+// @version      0.10
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -24,6 +24,19 @@
 
 (() => {
   'use strict';
+
+  // On old test puzzles the dev loader (scripts/dev/) runs the newest dev
+  // build instead; the installed copy steps aside so the two don't both run.
+  const isDevCopy = !!(document.currentScript && document.currentScript.dataset.xwdlvDev);
+  if (document.documentElement.hasAttribute('data-xwdlv-dev') && !isDevCopy) return;
+  let badge = null;
+  if (isDevCopy) {
+    badge = document.createElement('div');
+    badge.textContent = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
+    badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;max-width:60vw;padding:2px 6px;background:#ffe08a;color:#000;font:12px/1.35 monospace;white-space:pre-wrap;pointer-events:none';
+    badge.id = 'xwdlv-dev-badge';
+    document.body.appendChild(badge);
+  }
 
   const STORAGE_KEY = 'nyt-crossword-list-view:on';
   const ON_CLASS = 'xwdlv-on';
@@ -397,7 +410,113 @@
   // scrolls. The containers' own styles come back when you switch to the grid.
   const unclamped = new Map(); // element -> its original style attribute
 
+  // The whole game sits inside NYT's ".xwd-moment-container", next to the
+  // pause screen, and the pause screen stretches to the container's height.
+  // With the game now as tall as the list, the pause screen got that tall too.
+  // While it's showing in list view, make just the pause screen (never the
+  // game or toolbar) one window tall and keep it in view below NYT's header.
+  function headerBottom() {
+    let bottom = 0;
+    for (const el of document.querySelectorAll('.pz-nav, header, [class*="pz-nav"]')) {
+      const pos = getComputedStyle(el).position;
+      if (pos !== 'sticky' && pos !== 'fixed') continue;
+      const r = el.getBoundingClientRect();
+      if (r.top <= 0 && r.bottom > bottom && r.bottom < window.innerHeight / 3) bottom = r.bottom;
+    }
+    return Math.round(bottom);
+  }
+
+  // NYT stacks its "moments" (game, start screen, pause screen, ...) in one
+  // grid cell, so every moment is as tall as the tallest one. In list view
+  // the game is several screens tall, which stretched the pause card to
+  // match. Keep every non-game moment one window tall and stuck just below
+  // NYT's header so the pause card stays normal-sized and on screen.
+  const pinned = new Map(); // el -> original style attribute
+
+  function overlayMoments() {
+    const container = document.querySelector('.xwd-moment-container');
+    const game = document.querySelector('.xwd__board');
+    if (!container || !game) return [];
+    return [...container.children].filter((c) => !c.contains(game) && !c.querySelector('#xwdlv-panel'));
+  }
+
+  function pinOverlayMoments(on) {
+    const want = new Set(on ? overlayMoments() : []);
+    for (const [el, style] of pinned) {
+      if (want.has(el) && el.isConnected) continue;
+      if (style === null) el.removeAttribute('style');
+      else el.setAttribute('style', style);
+      pinned.delete(el);
+    }
+    const top = headerBottom();
+    for (const el of want) {
+      if (!pinned.has(el)) pinned.set(el, el.getAttribute('style'));
+      const set = (k, v) => el.style.setProperty(k, v, 'important');
+      set('position', 'sticky');
+      set('top', `${top}px`);
+      set('align-self', 'start');
+      set('height', `calc(100vh - ${top}px)`);
+      set('max-height', `calc(100vh - ${top}px)`);
+      set('min-height', '0');
+      set('overflow', 'auto');
+    }
+  }
+
+  // NYT's modals (pause, "Ready to start", congrats) live in
+  // #portal-game-modals inside .pz-game-screen: an absolutely positioned
+  // .xwd__modal--wrapper covering the whole game screen, whose
+  // .xwd__modal--body stretches to fill it. In list view the game screen is
+  // thousands of pixels tall, so the modal was too. Pin the wrapper to the
+  // visible window and give the body a grid-sized height.
+  const modalStyled = new Map(); // el -> original style attribute
+
+  function continueButton(root) {
+    for (const el of root.querySelectorAll('button, a, [role="button"]')) {
+      if (!/^(continue|resume)\b/i.test(el.textContent.trim())) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) return el;
+    }
+    return null;
+  }
+
+  function styleModal(el, props) {
+    if (!modalStyled.has(el)) modalStyled.set(el, el.getAttribute('style'));
+    for (const [k, v] of Object.entries(props)) {
+      if (el.style.getPropertyValue(k) !== v || el.style.getPropertyPriority(k) !== 'important') el.style.setProperty(k, v, 'important');
+    }
+  }
+
+  function sizeModals(on) {
+    const wrappers = on ? [...document.querySelectorAll('.xwd__modal--wrapper')] : [];
+    const keep = new Set();
+    const top = coveredTop();
+    const avail = window.innerHeight - top;
+    const h = Math.max(240, Math.min(660, avail - 32));
+    for (const w of wrappers) {
+      styleModal(w, { position: 'fixed', top: `${top}px`, left: '0', right: '0', bottom: '0', height: 'auto', 'max-height': 'none', 'z-index': '20' });
+      keep.add(w);
+      const body = w.querySelector('.xwd__modal--body');
+      if (body) {
+        styleModal(body, { height: `${h}px`, 'max-height': `${h}px`, 'min-height': '0', 'align-self': 'center', 'margin-top': 'auto', 'margin-bottom': 'auto', overflow: 'auto' });
+        keep.add(body);
+      }
+      const content = w.querySelector('.xwd__modal--content');
+      if (content) {
+        styleModal(content, { 'max-height': '100%', 'min-height': '0' });
+        keep.add(content);
+      }
+    }
+    for (const [el, style] of modalStyled) {
+      if (keep.has(el) && el.isConnected) continue;
+      if (style === null) el.removeAttribute('style');
+      else el.setAttribute('style', style);
+      modalStyled.delete(el);
+    }
+  }
+
   function unclampAncestors(on) {
+    pinOverlayMoments(on);
+    sizeModals(on);
     if (!on) {
       for (const [el, style] of unclamped) {
         if (style === null) el.removeAttribute('style');
@@ -427,24 +546,28 @@
   // NYT puts an ad and the puzzle title above the game. When the list opens,
   // scroll the page so the toolbar (timer, Check, Reveal) is at the top.
   function gameToolbar() {
-    return document.querySelector('.pz-game-toolbar, .xwd__toolbar--wrapper');
+    // NYT has more than one toolbar wrapper; use the one that's actually on screen.
+    return [...document.querySelectorAll('.pz-game-toolbar, .xwd__toolbar--wrapper')].find((el) => el.getBoundingClientRect().height > 0) || null;
   }
 
   function fitToScreen() {
     const toolbar = gameToolbar();
-    if (toolbar) window.scrollTo({ top: toolbar.getBoundingClientRect().top + window.scrollY, behavior: 'smooth' });
+    if (toolbar) window.scrollTo({ top: toolbar.getBoundingClientRect().top + window.scrollY - headerBottom(), behavior: 'smooth' });
   }
 
   // How much of the top of the window is covered by things that stay put while
   // the page scrolls (NYT's toolbar, if it sticks), so the Across/Down headings
   // stick just below it and the current clue isn't scrolled underneath it.
   function coveredTop() {
+    let top = headerBottom();
     const toolbar = gameToolbar();
-    if (!toolbar) return 0;
-    const pos = getComputedStyle(toolbar).position;
-    if (pos !== 'sticky' && pos !== 'fixed') return 0;
-    return Math.max(0, Math.round(toolbar.getBoundingClientRect().bottom));
+    if (toolbar) {
+      const pos = getComputedStyle(toolbar).position;
+      if (pos === 'sticky' || pos === 'fixed') top = Math.max(top, Math.round(toolbar.getBoundingClientRect().bottom));
+    }
+    return top;
   }
+
 
   function ensurePanel() {
     if (panel && panel.isConnected) return true;
@@ -567,6 +690,33 @@
     }
     updatePanel();
     unclampAncestors(true);
+    if (badge) showDebug();
+  }
+
+  // Dev builds only: describe NYT's moments (game/pause/...) in the corner badge.
+  function showDebug() {
+    const head = `list view dev ${document.documentElement.getAttribute('data-xwdlv-dev')}`;
+    const lines = [head, `vh=${window.innerHeight} scrollY=${Math.round(window.scrollY)} pinned=${pinned.size}`];
+    const mc = document.querySelector('.xwd-moment-container');
+    if (mc) {
+      for (const c of mc.children) {
+        const cs = getComputedStyle(c);
+        const r = c.getBoundingClientRect();
+        lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
+      }
+    }
+    const btn = continueButton(document.body);
+    if (btn) {
+      lines.push(`  modalStyled=${modalStyled.size}`);
+      let n = 0;
+      for (let el = btn; el && el !== document.body && n < 6; el = el.parentElement, n++) {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        lines.push(`  ${el.tagName.toLowerCase()}.${[...el.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} top=${Math.round(r.top)} rh=${Math.round(r.height)} w=${Math.round(r.width)}`);
+      }
+    }
+    const text = lines.join('\n');
+    if (badge.textContent !== text) badge.textContent = text;
   }
 
   function scheduleRender() {
