@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.6
+// @version      0.7
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
@@ -385,9 +385,43 @@
     document.documentElement.classList.toggle(ON_CLASS, on);
     updateToggle();
     lastSelectedKey = null;
+    if (!on) unclampAncestors(false);
     scheduleRender();
     if (on) fitToScreen();
     focusBoard();
+  }
+
+  // Some of NYT's page containers have a fixed height and their own scrollbar,
+  // which turned the list into a small scrolling box inside the page. While the
+  // list is showing, let any such container grow to fit so only the page
+  // scrolls. The containers' own styles come back when you switch to the grid.
+  const unclamped = new Map(); // element -> its original style attribute
+
+  function unclampAncestors(on) {
+    if (!on) {
+      for (const [el, style] of unclamped) {
+        if (style === null) el.removeAttribute('style');
+        else el.setAttribute('style', style);
+      }
+      unclamped.clear();
+      return;
+    }
+    if (!panel) return;
+    for (let el = panel.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (unclamped.has(el)) continue;
+      const cs = getComputedStyle(el);
+      const clips = cs.overflowY !== 'visible' || cs.maxHeight !== 'none';
+      if (!clips || el.scrollHeight <= el.clientHeight + 1) continue;
+      unclamped.set(el, el.getAttribute('style'));
+      el.style.setProperty('overflow-y', 'visible', 'important');
+      el.style.setProperty('height', 'auto', 'important');
+      el.style.setProperty('max-height', 'none', 'important');
+    }
+    for (const el of [document.documentElement, document.body]) {
+      if (unclamped.has(el) || getComputedStyle(el).overflowY !== 'hidden') continue;
+      unclamped.set(el, el.getAttribute('style'));
+      el.style.setProperty('overflow-y', 'auto', 'important');
+    }
   }
 
   // NYT puts an ad and the puzzle title above the game. When the list opens,
@@ -532,6 +566,7 @@
       next.clues.forEach((c, i) => (model.clues[i].li = c.li));
     }
     updatePanel();
+    unclampAncestors(true);
   }
 
   function scheduleRender() {
