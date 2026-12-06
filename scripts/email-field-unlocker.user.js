@@ -3,6 +3,7 @@
 // @namespace    email-field-unlocker
 // @version      1.0
 // @description  Makes email fields plain text fields so macOS text replacements (like m@g → your address) expand in Chrome.
+// @author       Matt Ball
 // @match        *://*/*
 // @run-at       document-start
 // @grant        none

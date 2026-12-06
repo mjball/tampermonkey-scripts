@@ -3,6 +3,7 @@
 // @namespace    matt-bird-tools
 // @version      2.10.0
 // @description  🦋 edge pill. Post current Google Photos OR SmugMug photo to Bluesky. Text is always "Bird" and is a clickable link to the share URL. Google Photos: auto-detect share link via share dialog. SmugMug: uses current page URL as share link (v1).
+// @author       Matt Ball
 // @match        https://photos.google.com/*
 // @match        https://mattball.smugmug.com/*
 // @match        https://*.smugmug.com/*

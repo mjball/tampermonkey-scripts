@@ -3,6 +3,7 @@
 // @namespace    nyt-crossword-list-view-dev
 // @version      1.0
 // @description  Test harness for NYT Crossword List View: on old puzzles only, loads the newest version from the repo's dev branch on every page load.
+// @author       Matt Ball
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
