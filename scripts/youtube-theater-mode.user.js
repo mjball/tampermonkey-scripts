@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Always Theater Mode
 // @namespace    youtube-theater-mode
-// @version      1.0
+// @version      1.1
 // @description  Opens every YouTube video in theater mode, even after the browser forgets the setting.
 // @author       Matt Ball
 // @match        https://www.youtube.com/*
