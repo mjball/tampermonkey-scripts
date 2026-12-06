@@ -298,6 +298,14 @@
     .xwdlv-cell.xwdlv-rebus[data-len="4"] { font-size: 10px; }
     .xwdlv-cell.xwdlv-rebus[data-len="5"] { font-size: 8px; }
     .xwdlv-cell.xwdlv-rebus[data-len="6"] { font-size: 7px; }
+    /* 7+ letters: two lines, sized to fit (font-size set inline). */
+    .xwdlv-cell.xwdlv-rebus[data-len="long"] {
+      white-space: normal;
+      word-break: break-all;
+      line-height: 1.05;
+      display: flex;
+      letter-spacing: 0;
+    }
     /* NYT's rebus box opens over the hidden grid; show what you're typing
        in the list instead, in a box that grows to fit. */
     .xwdlv-cell.xwdlv-rebus-edit {
@@ -650,27 +658,54 @@
     }
   }
 
-  // While NYT's Rebus entry is open, the text being typed: from a focused
-  // text field outside our list, or else from an element NYT marks as its
-  // rebus input. null when rebus entry isn't open.
-  function currentRebusText() {
+  // NYT's Rebus entry is a text box (input#rebus-input) that it opens over
+  // the selected square of the (hidden) grid. While it's open, show what's
+  // being typed in the list instead.
+  function rebusInput() {
+    const el = document.querySelector('input.xwd__rebus--input, #rebus-input');
+    if (el) return el;
+    // Fallback if NYT renames it: a focused text field inside the game.
     const a = document.activeElement;
-    const outside = (el) => el && !el.closest('#xwdlv-panel, .xwd__toolbar--wrapper, .pz-game-toolbar, header, .pz-nav');
-    if (a && outside(a) && a.matches('input, textarea, [contenteditable=""], [contenteditable="true"]')) {
-      return (a.value !== undefined ? a.value : a.textContent) || '';
-    }
-    for (const el of document.querySelectorAll('[class*="rebus" i]:not(button)')) {
-      if (!outside(el) || el.closest('button')) continue;
-      if (el.matches('input, textarea')) return el.value || '';
-      if (el.matches('[contenteditable=""], [contenteditable="true"]')) return el.textContent || '';
-    }
+    if (a && a.matches('input[type="text"], input:not([type]), textarea') && a.closest('[class*="xwd__layout"]') && !a.closest('#xwdlv-panel')) return a;
     return null;
   }
 
+  function currentRebusText() {
+    const el = rebusInput();
+    return el ? el.value || '' : null;
+  }
+
+  function rebusButton() {
+    const tools = document.querySelector('.xwd__toolbar--tools') || document;
+    return [...tools.querySelectorAll('button')].find((b) => /^rebus$/i.test(b.textContent.trim())) || null;
+  }
+
+  // Enter the rebus being typed into the square it was opened on, the way
+  // pressing Return does. Needed before moving elsewhere from the list: NYT
+  // otherwise keeps the box open and later drops the entry into whatever
+  // square is selected by then.
+  async function commitRebus() {
+    const el = rebusInput();
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
+    for (const k of ['keyCode', 'which']) Object.defineProperty(ev, k, { get: () => 13 });
+    el.dispatchEvent(ev);
+    await nextFrame();
+    if (rebusInput()) {
+      const btn = rebusButton();
+      if (btn) clickEl(btn);
+      await nextFrame();
+    }
+  }
+
   let rebusText = null;
+  let rebusIdx = null; // the square the open rebus box belongs to
 
   function updatePanel() {
     rebusText = currentRebusText();
+    if (rebusText === null) rebusIdx = null;
+    else if (rebusIdx === null) rebusIdx = selectedCellIndex();
     const selKey = selectedClueKey();
     const related = relatedClueKeys();
     const curIdx = selectedCellIndex();
@@ -688,15 +723,19 @@
         if (!s) return;
         if (!s.guess) filled = false;
         const isCur = clue.key === selKey && idx === curIdx;
-        const editing = isCur && rebusText !== null;
+        const editing = rebusText !== null && idx === rebusIdx && clue.key === selKey;
         const text = editing ? rebusText : s.guess;
         if (el.textContent !== text) el.textContent = text;
         el.classList.toggle('xwdlv-cur', isCur);
         el.classList.toggle('xwdlv-rebus-edit', editing);
         el.classList.toggle('xwdlv-pencil', s.penciled);
-        el.classList.toggle('xwdlv-rebus', !editing && s.guess.length > 1);
-        const len = String(Math.min(s.guess.length, 6));
+        const rebus = !editing && s.guess.length > 1;
+        el.classList.toggle('xwdlv-rebus', rebus);
+        const n = s.guess.length;
+        const len = n > 6 ? 'long' : String(n);
         if (el.dataset.len !== len) el.dataset.len = len;
+        const fs = rebus && n > 6 ? `${Math.max(5, Math.min(8, Math.floor(100 / n)))}px` : '';
+        if (el.style.fontSize !== fs) el.style.fontSize = fs;
         el.classList.toggle('xwdlv-circled', s.circled);
         el.classList.toggle('xwdlv-shaded', s.shaded);
         el.classList.toggle('xwdlv-confirmed', s.confirmed);
@@ -761,7 +800,7 @@
     }
     const desc = (el) => el ? `${el.tagName.toLowerCase()}#${el.id}.${[...el.classList].join('.').slice(0, 50)}${el.value !== undefined ? ` val=${JSON.stringify(el.value)}` : ''}` : 'none';
     lines.push(`  active=${desc(document.activeElement)} rebus=${JSON.stringify(rebusText)} sel=${selectedClueKey()}@${selectedCellIndex()}`);
-    for (const el of [...document.querySelectorAll('[class*="rebus" i], input, textarea')].slice(0, 6)) lines.push(`  r: ${desc(el)} in=${el.parentElement ? desc(el.parentElement) : ''}`);
+    for (const el of [...document.querySelectorAll('[class*="rebus" i]:not(.xwdlv-cell), input, textarea')].slice(0, 6)) lines.push(`  r: ${desc(el)} in=${el.parentElement ? desc(el.parentElement) : ''}`);
     lines.push(`  keys: ${keyLog.join(' ')}`);
     const btn = continueButton(document.body);
     if (btn) {
@@ -793,8 +832,11 @@
     const clue = model.clues.find((c) => c.key === row.dataset.key);
     if (!clue) return;
     const cell = e.target.closest('.xwdlv-cell');
-    if (cell) selectCell(Number(cell.dataset.idx), clue.key);
-    else selectClue(clue);
+    (async () => {
+      await commitRebus();
+      if (cell) await selectCell(Number(cell.dataset.idx), clue.key);
+      else await selectClue(clue);
+    })();
   }
 
   // In the list, Left/Right move within the current answer and Up/Down move to
