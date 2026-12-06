@@ -284,7 +284,34 @@
     .xwdlv-selected .xwdlv-cell { background: #a7d8ff; }
     .xwdlv-cell.xwdlv-cur { background: #ffda00 !important; }
     .xwdlv-cell.xwdlv-pencil { color: #959595; }
-    .xwdlv-cell.xwdlv-rebus { font-size: 11px; }
+    .xwdlv-cell.xwdlv-rebus {
+      display: block;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: clip;
+      text-align: center;
+      line-height: 32px;
+      letter-spacing: -0.03em;
+      font-size: 15px;
+    }
+    .xwdlv-cell.xwdlv-rebus[data-len="3"] { font-size: 12px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="4"] { font-size: 10px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="5"] { font-size: 8px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="6"] { font-size: 7px; }
+    /* NYT's rebus box opens over the hidden grid; show what you're typing
+       in the list instead, in a box that grows to fit. */
+    .xwdlv-cell.xwdlv-rebus-edit {
+      width: auto !important;
+      min-width: 34px;
+      padding: 0 6px;
+      overflow: visible;
+      font-size: 18px !important;
+      line-height: 32px;
+      background: #fff !important;
+      outline: 2px solid #000;
+      outline-offset: -1px;
+      z-index: 2;
+    }
     .xwdlv-cell.xwdlv-circled::before {
       content: '';
       position: absolute;
@@ -623,7 +650,27 @@
     }
   }
 
+  // While NYT's Rebus entry is open, the text being typed: from a focused
+  // text field outside our list, or else from an element NYT marks as its
+  // rebus input. null when rebus entry isn't open.
+  function currentRebusText() {
+    const a = document.activeElement;
+    const outside = (el) => el && !el.closest('#xwdlv-panel, .xwd__toolbar--wrapper, .pz-game-toolbar, header, .pz-nav');
+    if (a && outside(a) && a.matches('input, textarea, [contenteditable=""], [contenteditable="true"]')) {
+      return (a.value !== undefined ? a.value : a.textContent) || '';
+    }
+    for (const el of document.querySelectorAll('[class*="rebus" i]:not(button)')) {
+      if (!outside(el) || el.closest('button')) continue;
+      if (el.matches('input, textarea')) return el.value || '';
+      if (el.matches('[contenteditable=""], [contenteditable="true"]')) return el.textContent || '';
+    }
+    return null;
+  }
+
+  let rebusText = null;
+
   function updatePanel() {
+    rebusText = currentRebusText();
     const selKey = selectedClueKey();
     const related = relatedClueKeys();
     const curIdx = selectedCellIndex();
@@ -640,10 +687,16 @@
         const s = state.get(idx);
         if (!s) return;
         if (!s.guess) filled = false;
-        if (el.textContent !== s.guess) el.textContent = s.guess;
-        el.classList.toggle('xwdlv-cur', clue.key === selKey && idx === curIdx);
+        const isCur = clue.key === selKey && idx === curIdx;
+        const editing = isCur && rebusText !== null;
+        const text = editing ? rebusText : s.guess;
+        if (el.textContent !== text) el.textContent = text;
+        el.classList.toggle('xwdlv-cur', isCur);
+        el.classList.toggle('xwdlv-rebus-edit', editing);
         el.classList.toggle('xwdlv-pencil', s.penciled);
-        el.classList.toggle('xwdlv-rebus', s.guess.length > 1);
+        el.classList.toggle('xwdlv-rebus', !editing && s.guess.length > 1);
+        const len = String(Math.min(s.guess.length, 6));
+        if (el.dataset.len !== len) el.dataset.len = len;
         el.classList.toggle('xwdlv-circled', s.circled);
         el.classList.toggle('xwdlv-shaded', s.shaded);
         el.classList.toggle('xwdlv-confirmed', s.confirmed);
@@ -774,6 +827,9 @@
   addStyles();
   document.documentElement.classList.toggle(ON_CLASS, enabled);
   window.addEventListener('keydown', onKeyDown, true);
+  // Typing in NYT's rebus box changes an input's value, which the
+  // MutationObserver can't see.
+  for (const type of ['input', 'keyup', 'focusin', 'focusout']) document.addEventListener(type, () => enabled && scheduleRender(), true);
 
   new MutationObserver((records) => {
     if (panel && records.every((r) => panel.contains(r.target))) return;
