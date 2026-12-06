@@ -759,6 +759,10 @@
         lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
       }
     }
+    const desc = (el) => el ? `${el.tagName.toLowerCase()}#${el.id}.${[...el.classList].join('.').slice(0, 50)}${el.value !== undefined ? ` val=${JSON.stringify(el.value)}` : ''}` : 'none';
+    lines.push(`  active=${desc(document.activeElement)} rebus=${JSON.stringify(rebusText)} sel=${selectedClueKey()}@${selectedCellIndex()}`);
+    for (const el of [...document.querySelectorAll('[class*="rebus" i], input, textarea')].slice(0, 6)) lines.push(`  r: ${desc(el)} in=${el.parentElement ? desc(el.parentElement) : ''}`);
+    lines.push(`  keys: ${keyLog.join(' ')}`);
     const btn = continueButton(document.body);
     if (btn) {
       lines.push(`  modalStyled=${modalStyled.size}`);
@@ -795,7 +799,14 @@
 
   // In the list, Left/Right move within the current answer and Up/Down move to
   // the previous/next clue. Everything else goes to the game untouched.
+  const keyLog = [];
   function onKeyDown(e) {
+    if (badge) {
+      const t = e.target;
+      keyLog.push(`${e.key}>${t && t.tagName ? t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') : '?'}`);
+      if (keyLog.length > 8) keyLog.shift();
+      scheduleRender();
+    }
     if (!enabled || !model) return;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
