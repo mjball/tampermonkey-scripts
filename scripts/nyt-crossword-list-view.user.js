@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.13
+// @version      0.14
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @author       Matt Ball
 // @match        https://www.nytimes.com/crosswords/game/*
@@ -295,21 +295,31 @@
       font-size: 15px;
     }
     .xwdlv-cell.xwdlv-rebus[data-len="3"] { font-size: 12px; }
-    /* 4+ letters: the square widens to fit instead of shrinking the text. */
+    .xwdlv-cell.xwdlv-rebus[data-len="4"] { font-size: 11px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="5"] { font-size: 10px; }
+    /* Like the iOS app: the text shrinks down to 9px, then the square
+       widens to fit (never wider than the row). */
     .xwdlv-cell.xwdlv-rebus[data-len="long"] {
       width: auto;
       min-width: 34px;
-      padding: 0 4px;
-      font-size: 12px;
+      max-width: 100%;
+      padding: 0 2px;
+      font-size: 9px;
       letter-spacing: 0;
+      text-overflow: ellipsis;
     }
     /* NYT's rebus box opens over the hidden grid; show what you're typing
        in the list instead, in a box that grows to fit. */
     .xwdlv-cell.xwdlv-rebus-edit {
       width: auto !important;
       min-width: 34px;
+      max-width: 100%;
       padding: 0 6px;
-      overflow: visible;
+      overflow: hidden;
+      white-space: nowrap;
+      /* If it's wider than the row, keep the end (where you're typing) in view. */
+      display: block;
+      direction: rtl;
       font-size: 18px !important;
       line-height: 32px;
       background: #fff !important;
@@ -729,7 +739,7 @@
         const rebus = !editing && s.guess.length > 1;
         el.classList.toggle('xwdlv-rebus', rebus);
         const n = s.guess.length;
-        const len = n > 3 ? 'long' : String(n);
+        const len = n > 5 ? 'long' : String(n);
         if (el.dataset.len !== len) el.dataset.len = len;
         el.classList.toggle('xwdlv-circled', s.circled);
         el.classList.toggle('xwdlv-shaded', s.shaded);
