@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.11
+// @version      0.12
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @author       Matt Ball
 // @match        https://www.nytimes.com/crosswords/game/*
@@ -284,7 +284,42 @@
     .xwdlv-selected .xwdlv-cell { background: #a7d8ff; }
     .xwdlv-cell.xwdlv-cur { background: #ffda00 !important; }
     .xwdlv-cell.xwdlv-pencil { color: #959595; }
-    .xwdlv-cell.xwdlv-rebus { font-size: 11px; }
+    .xwdlv-cell.xwdlv-rebus {
+      display: block;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: clip;
+      text-align: center;
+      line-height: 32px;
+      letter-spacing: -0.03em;
+      font-size: 15px;
+    }
+    .xwdlv-cell.xwdlv-rebus[data-len="3"] { font-size: 12px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="4"] { font-size: 10px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="5"] { font-size: 8px; }
+    .xwdlv-cell.xwdlv-rebus[data-len="6"] { font-size: 7px; }
+    /* 7+ letters: two lines, sized to fit (font-size set inline). */
+    .xwdlv-cell.xwdlv-rebus[data-len="long"] {
+      white-space: normal;
+      word-break: break-all;
+      line-height: 1.05;
+      display: flex;
+      letter-spacing: 0;
+    }
+    /* NYT's rebus box opens over the hidden grid; show what you're typing
+       in the list instead, in a box that grows to fit. */
+    .xwdlv-cell.xwdlv-rebus-edit {
+      width: auto !important;
+      min-width: 34px;
+      padding: 0 6px;
+      overflow: visible;
+      font-size: 18px !important;
+      line-height: 32px;
+      background: #fff !important;
+      outline: 2px solid #000;
+      outline-offset: -1px;
+      z-index: 2;
+    }
     .xwdlv-cell.xwdlv-circled::before {
       content: '';
       position: absolute;
@@ -623,7 +658,54 @@
     }
   }
 
+  // NYT's Rebus entry is a text box (input#rebus-input) that it opens over
+  // the selected square of the (hidden) grid. While it's open, show what's
+  // being typed in the list instead.
+  function rebusInput() {
+    const el = document.querySelector('input.xwd__rebus--input, #rebus-input');
+    if (el) return el;
+    // Fallback if NYT renames it: a focused text field inside the game.
+    const a = document.activeElement;
+    if (a && a.matches('input[type="text"], input:not([type]), textarea') && a.closest('[class*="xwd__layout"]') && !a.closest('#xwdlv-panel')) return a;
+    return null;
+  }
+
+  function currentRebusText() {
+    const el = rebusInput();
+    return el ? el.value || '' : null;
+  }
+
+  function rebusButton() {
+    const tools = document.querySelector('.xwd__toolbar--tools') || document;
+    return [...tools.querySelectorAll('button')].find((b) => /^rebus$/i.test(b.textContent.trim())) || null;
+  }
+
+  // Enter the rebus being typed into the square it was opened on, the way
+  // pressing Return does. Needed before moving elsewhere from the list: NYT
+  // otherwise keeps the box open and later drops the entry into whatever
+  // square is selected by then.
+  async function commitRebus() {
+    const el = rebusInput();
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
+    for (const k of ['keyCode', 'which']) Object.defineProperty(ev, k, { get: () => 13 });
+    el.dispatchEvent(ev);
+    await nextFrame();
+    if (rebusInput()) {
+      const btn = rebusButton();
+      if (btn) clickEl(btn);
+      await nextFrame();
+    }
+  }
+
+  let rebusText = null;
+  let rebusIdx = null; // the square the open rebus box belongs to
+
   function updatePanel() {
+    rebusText = currentRebusText();
+    if (rebusText === null) rebusIdx = null;
+    else if (rebusIdx === null) rebusIdx = selectedCellIndex();
     const selKey = selectedClueKey();
     const related = relatedClueKeys();
     const curIdx = selectedCellIndex();
@@ -640,10 +722,20 @@
         const s = state.get(idx);
         if (!s) return;
         if (!s.guess) filled = false;
-        if (el.textContent !== s.guess) el.textContent = s.guess;
-        el.classList.toggle('xwdlv-cur', clue.key === selKey && idx === curIdx);
+        const isCur = clue.key === selKey && idx === curIdx;
+        const editing = rebusText !== null && idx === rebusIdx && clue.key === selKey;
+        const text = editing ? rebusText : s.guess;
+        if (el.textContent !== text) el.textContent = text;
+        el.classList.toggle('xwdlv-cur', isCur);
+        el.classList.toggle('xwdlv-rebus-edit', editing);
         el.classList.toggle('xwdlv-pencil', s.penciled);
-        el.classList.toggle('xwdlv-rebus', s.guess.length > 1);
+        const rebus = !editing && s.guess.length > 1;
+        el.classList.toggle('xwdlv-rebus', rebus);
+        const n = s.guess.length;
+        const len = n > 6 ? 'long' : String(n);
+        if (el.dataset.len !== len) el.dataset.len = len;
+        const fs = rebus && n > 6 ? `${Math.max(5, Math.min(8, Math.floor(100 / n)))}px` : '';
+        if (el.style.fontSize !== fs) el.style.fontSize = fs;
         el.classList.toggle('xwdlv-circled', s.circled);
         el.classList.toggle('xwdlv-shaded', s.shaded);
         el.classList.toggle('xwdlv-confirmed', s.confirmed);
@@ -706,6 +798,10 @@
         lines.push(`  moment ${[...c.classList].join('.').slice(0, 40)} ${cs.position} ${cs.display} vis=${cs.visibility} op=${cs.opacity} top=${Math.round(r.top)} rh=${Math.round(r.height)} txt=${c.textContent.trim().slice(0, 30)}`);
       }
     }
+    const desc = (el) => el ? `${el.tagName.toLowerCase()}#${el.id}.${[...el.classList].join('.').slice(0, 50)}${el.value !== undefined ? ` val=${JSON.stringify(el.value)}` : ''}` : 'none';
+    lines.push(`  active=${desc(document.activeElement)} rebus=${JSON.stringify(rebusText)} sel=${selectedClueKey()}@${selectedCellIndex()}`);
+    for (const el of [...document.querySelectorAll('[class*="rebus" i]:not(.xwdlv-cell), input, textarea')].slice(0, 6)) lines.push(`  r: ${desc(el)} in=${el.parentElement ? desc(el.parentElement) : ''}`);
+    lines.push(`  keys: ${keyLog.join(' ')}`);
     const btn = continueButton(document.body);
     if (btn) {
       lines.push(`  modalStyled=${modalStyled.size}`);
@@ -736,13 +832,23 @@
     const clue = model.clues.find((c) => c.key === row.dataset.key);
     if (!clue) return;
     const cell = e.target.closest('.xwdlv-cell');
-    if (cell) selectCell(Number(cell.dataset.idx), clue.key);
-    else selectClue(clue);
+    (async () => {
+      await commitRebus();
+      if (cell) await selectCell(Number(cell.dataset.idx), clue.key);
+      else await selectClue(clue);
+    })();
   }
 
   // In the list, Left/Right move within the current answer and Up/Down move to
   // the previous/next clue. Everything else goes to the game untouched.
+  const keyLog = [];
   function onKeyDown(e) {
+    if (badge) {
+      const t = e.target;
+      keyLog.push(`${e.key}>${t && t.tagName ? t.tagName.toLowerCase() + (t.id ? '#' + t.id : '') : '?'}`);
+      if (keyLog.length > 8) keyLog.shift();
+      scheduleRender();
+    }
     if (!enabled || !model) return;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -774,6 +880,9 @@
   addStyles();
   document.documentElement.classList.toggle(ON_CLASS, enabled);
   window.addEventListener('keydown', onKeyDown, true);
+  // Typing in NYT's rebus box changes an input's value, which the
+  // MutationObserver can't see.
+  for (const type of ['input', 'keyup', 'focusin', 'focusout']) document.addEventListener(type, () => enabled && scheduleRender(), true);
 
   new MutationObserver((records) => {
     if (panel && records.every((r) => panel.contains(r.target))) return;
