@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword List View
 // @namespace    nyt-crossword-list-view
-// @version      0.12
+// @version      0.13
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
 // @author       Matt Ball
 // @match        https://www.nytimes.com/crosswords/game/*
@@ -295,15 +295,12 @@
       font-size: 15px;
     }
     .xwdlv-cell.xwdlv-rebus[data-len="3"] { font-size: 12px; }
-    .xwdlv-cell.xwdlv-rebus[data-len="4"] { font-size: 10px; }
-    .xwdlv-cell.xwdlv-rebus[data-len="5"] { font-size: 8px; }
-    .xwdlv-cell.xwdlv-rebus[data-len="6"] { font-size: 7px; }
-    /* 7+ letters: two lines, sized to fit (font-size set inline). */
+    /* 4+ letters: the square widens to fit instead of shrinking the text. */
     .xwdlv-cell.xwdlv-rebus[data-len="long"] {
-      white-space: normal;
-      word-break: break-all;
-      line-height: 1.05;
-      display: flex;
+      width: auto;
+      min-width: 34px;
+      padding: 0 4px;
+      font-size: 12px;
       letter-spacing: 0;
     }
     /* NYT's rebus box opens over the hidden grid; show what you're typing
@@ -732,10 +729,8 @@
         const rebus = !editing && s.guess.length > 1;
         el.classList.toggle('xwdlv-rebus', rebus);
         const n = s.guess.length;
-        const len = n > 6 ? 'long' : String(n);
+        const len = n > 3 ? 'long' : String(n);
         if (el.dataset.len !== len) el.dataset.len = len;
-        const fs = rebus && n > 6 ? `${Math.max(5, Math.min(8, Math.floor(100 / n)))}px` : '';
-        if (el.style.fontSize !== fs) el.style.fontSize = fs;
         el.classList.toggle('xwdlv-circled', s.circled);
         el.classList.toggle('xwdlv-shaded', s.shaded);
         el.classList.toggle('xwdlv-confirmed', s.confirmed);
