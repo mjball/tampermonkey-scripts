@@ -3,6 +3,7 @@
 // @namespace    nyt-crossword-list-view
 // @version      0.10
 // @description  Adds an optional list view to the NYT crossword web player, like the iOS app: every clue, Across and Down, as a row with its answer squares laid out horizontally.
+// @author       Matt Ball
 // @match        https://www.nytimes.com/crosswords/game/*
 // @run-at       document-idle
 // @grant        none

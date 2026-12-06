@@ -3,6 +3,7 @@
 // @namespace    youtube-theater-mode
 // @version      1.0
 // @description  Opens every YouTube video in theater mode, even after the browser forgets the setting.
+// @author       Matt Ball
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @grant        none
