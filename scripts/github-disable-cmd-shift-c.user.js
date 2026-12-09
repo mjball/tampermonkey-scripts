@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         GitHub: Disable Cmd-Shift-C
+// @name         Give Cmd-Shift-C Back to the Browser
 // @namespace    github-disable-cmd-shift-c
-// @version      1.1
+// @version      1.2
 // @description  Turns off the Cmd-Shift-C shortcut on GitHub ("copy raw file content") and Google Docs ("word count") so the browser's own Cmd-Shift-C works there.
 // @author       Matt Ball
 // @match        https://github.com/*
